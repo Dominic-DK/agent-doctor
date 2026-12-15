@@ -361,9 +361,12 @@ def score_and_aggregate(analyzed: dict[str, Any], benchmarks: dict[str, Any] | N
         for cap in ag["capabilities"]:
             cap_counts[cap] = cap_counts.get(cap, 0) + 1
 
+    total_agent_units = sum(max(1, len(ag.get("agent_units", []))) for ag in scored_agents)
+
     summary = {
         "total_repos_scanned": len(analyzed["repositories"]),
         "agent_projects_count": len(scored_agents),
+        "total_agent_units": total_agent_units,
         "agent_assisted_count": len(analyzed.get("agent_assisted_repos", [])),
         "non_agent_repos_count": len(analyzed["non_agent_repos"]),
         "overall_score": overall_score,

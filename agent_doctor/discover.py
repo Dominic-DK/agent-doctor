@@ -222,6 +222,83 @@ def _has_secret(content: str, rel_path: str) -> bool:
     return any(pat.search(content) for pat in SECRET_PATTERNS)
 
 
+def _infer_unit_name(rel_path: str, repo_name: str) -> str:
+    """Derive a clean, human-readable agent unit name from a relative file path inside a repository."""
+    parts = [p for p in Path(rel_path).parts if p not in (".", "")]
+    if not parts:
+        return repo_name
+
+    # Special containers where the directory right after container is the unit name
+    container_markers = ("plugins", "apps", "packages", "services", "mods", "builds", "applications", "skills", "poc", "mcp")
+    for i, part in enumerate(parts[:-1]):
+        if part.lower() in container_markers and i + 1 < len(parts) - 1:
+            return parts[i + 1]
+
+    # Files directly named *_agent.py, *_mcp_server.py, *_bot.py, etc.
+    stem = Path(parts[-1]).stem
+    if any(tok in stem.lower() for tok in ("agent", "mcp", "bot", "worker", "orchestrat", "gateway", "router", "hook", "guard", "watch")):
+        # Avoid overly generic stems like 'hook', 'agent', 'router' by prepending parent dir if meaningful
+        if stem.lower() in ("hook", "hooks", "agent", "router", "gateway", "register", "index", "main", "server", "cli", "core"):
+            for parent in reversed(parts[:-1]):
+                if parent.lower() not in ("src", "lib", "app", "backend", "scripts", "hooks", "core", "services"):
+                    return parent
+        return stem
+
+    # Otherwise pick the top-level non-generic directory
+    for part in parts[:-1]:
+        if part.lower() not in ("src", "lib", "app", "backend", "frontend", "scripts", "tests", "test", ".claude", ".agents"):
+            return part
+
+    return stem
+
+
+def _extract_agent_units(
+    repo_name: str,
+    signal_files: dict[str, list[str]],
+    hook_code_files: list[str],
+) -> list[dict[str, Any]]:
+    """Extract individual agent/MCP/hook units inside a repository (supports multiple agents per repo)."""
+    units: dict[str, dict[str, Any]] = {}
+
+    role_sources: list[tuple[str, str, list[str]]] = [
+        ("mcp-server", "MCP 서버", signal_files.get("mcp_server_impl", [])),
+        ("agent-loop", "에이전트 루프", signal_files.get("agent_loop", [])),
+        ("subagent-orchestrator", "서브에이전트 오케스트레이터", signal_files.get("subagent_spawn", [])),
+        ("hook-mod", "실행형 훅/모드", hook_code_files),
+        ("llm-worker", "LLM 워커/호출기", signal_files.get("llm_sdk", [])),
+    ]
+
+    for kind, kind_label, paths in role_sources:
+        for rel in paths:
+            low = rel.lower()
+            if "test" in low or "spec" in low or "mock" in low:
+                continue
+            uname = _infer_unit_name(rel, repo_name)
+            entry = units.get(uname)
+            if entry is None:
+                units[uname] = {
+                    "unit_name": uname,
+                    "unit_id": f"{repo_name}/{uname}",
+                    "kind": kind,
+                    "kind_label": kind_label,
+                    "kinds": [kind],
+                    "files": [rel],
+                }
+            else:
+                if kind not in entry["kinds"]:
+                    entry["kinds"].append(kind)
+                if rel not in entry["files"] and len(entry["files"]) < 5:
+                    entry["files"].append(rel)
+
+    # Sort deterministically: primary runtime/mcp units first, then by file count & name
+    priority = {"mcp-server": 0, "agent-loop": 1, "subagent-orchestrator": 2, "hook-mod": 3, "llm-worker": 4}
+    result = sorted(
+        units.values(),
+        key=lambda u: (priority.get(u["kind"], 9), -len(u["files"]), u["unit_name"]),
+    )
+    return result[:12]
+
+
 def scan_repository(repo_path: Path) -> dict[str, Any]:
     """Scan a single repository directory deterministically (sorted walk) and extract evidence."""
     signal_counts: dict[str, int] = {k: 0 for k in CODE_SIGNAL_PATTERNS}
@@ -367,6 +444,8 @@ def scan_repository(repo_path: Path) -> dict[str, Any]:
         else None
     )
 
+    agent_units = _extract_agent_units(repo_path.name, signal_files, hook_code_files)
+
     return {
         "name": repo_path.name,
         "path": str(repo_path),
@@ -375,6 +454,7 @@ def scan_repository(repo_path: Path) -> dict[str, Any]:
         "extensions": dict(sorted(extensions.items(), key=lambda x: -x[1])[:8]),
         "signals": signal_counts,
         "signal_files": {k: v for k, v in signal_files.items() if v},
+        "agent_units": agent_units,
         "harness_files": harness_files[:15],
         "skill_files": skill_files[:30],
         "hook_files": hook_files[:20],

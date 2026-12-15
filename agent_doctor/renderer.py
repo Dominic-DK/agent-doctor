@@ -89,9 +89,18 @@ def render_dashboard_html(audit: dict[str, Any], is_nda: bool = False) -> str:
         )
         recs_html = "".join(f"<li>{html.escape(r)}</li>" for r in sc.get("recommendations", []))
         commits = ag.get("commit_count", ag.get("git", {}).get("commit_count", 0))
+        units = ag.get("agent_units", [])
+        units_html = ""
+        if units:
+            u_items = "".join(
+                f'<span class="tag" style="background:#0f2942;color:#7dd3fc;">{html.escape(u["unit_name"])} · {html.escape(u.get("kind_label", u.get("kind", "")))}</span>'
+                for u in units[:8]
+            )
+            units_html = f'<div class="ag-meta" style="margin-bottom:6px;"><span>내부 에이전트 단위 ({len(units)}개):</span></div><div class="tags" style="margin-bottom:8px;">{u_items}</div>'
+
         ev_paths = ag.get("evidence_paths", [])
         ev_html = (
-            f'<div class="ag-meta"><span>에이전트 코드 근거: {html.escape(", ".join(ev_paths[:3]))}</span></div>'
+            f'<div class="ag-meta"><span>코드 근거: {html.escape(", ".join(ev_paths[:3]))}</span></div>'
             if (not is_nda and ev_paths)
             else ""
         )
@@ -111,6 +120,7 @@ def render_dashboard_html(audit: dict[str, Any], is_nda: bool = False) -> str:
                   </div>
                 </div>
                 <p class="ag-purpose">{html.escape(ag.get('inferred_purpose', ''))}</p>
+                {units_html}
                 {ev_html}
                 <div class="ag-meta">
                   <span>상태: {html.escape(ag.get('usage_status', ''))}</span>
@@ -221,9 +231,9 @@ def render_dashboard_html(audit: dict[str, Any], is_nda: bool = False) -> str:
         동일 유형 내 상위 <strong>{rel['archetype_top_percent']}%</strong>
       </div>
       <div class="kpi-grid">
-        <div class="kpi"><small>전수 스캔 레포</small><strong>{s['total_repos_scanned']}개</strong></div>
-        <div class="kpi"><small>진짜 에이전트(실행·호출)</small><strong>{s['agent_projects_count']}개</strong></div>
-        <div class="kpi"><small>일반 프로젝트(에이전트 보조)</small><strong>{s.get('agent_assisted_count', 0)}개</strong></div>
+        <div class="kpi"><small>에이전트 보유 레포</small><strong>{s['agent_projects_count']}개</strong></div>
+        <div class="kpi"><small>내부 에이전트 단위</small><strong>{s.get('total_agent_units', s['agent_projects_count'])}개</strong></div>
+        <div class="kpi"><small>홈 하네스 보너스</small><strong>+{s['home_ecosystem_bonus']}점</strong></div>
       </div>
     </div>
     <div class="card radar-wrap">
@@ -264,7 +274,7 @@ def render_report_md(audit: dict[str, Any]) -> str:
         "",
         f"- 스캔 시각: `{audit['scanned_at']}`",
         f"- 스캔 장비: {', '.join(m.get('label', 'unknown') for m in audit.get('machines', [audit.get('machine', {})]))}",
-        f"- 전체 스캔 레포: **{s['total_repos_scanned']}개** / 진짜 에이전트(실행·호출): **{s['agent_projects_count']}개** / 에이전트 보조 일반 프로젝트(점수 제외): **{s.get('agent_assisted_count', 0)}개**",
+        f"- 에이전트 보유 레포: **{s['agent_projects_count']}개** · 내부 식별 에이전트 단위: **{s.get('total_agent_units', s['agent_projects_count'])}개**",
         f"- 종합 절대점수: **{s['overall_score']} / 100 (Tier {s['overall_tier']})** (홈 하네스 보너스 +{s['home_ecosystem_bonus']})",
         f"- 상대점수: 전체 **상위 {rel['overall_top_percent']}%** / 주력 유형({s['primary_archetype_label']}) 내 **상위 {rel['archetype_top_percent']}%**",
         "",
@@ -281,23 +291,15 @@ def render_report_md(audit: dict[str, Any]) -> str:
         names = ", ".join(f"{x['name']}({x['score']})" for x in a["agents"])
         lines.append(f"| {a['label']} | {a['count']} | {a['avg_score']} | {a['max_score']} | {a['min_score']} | {names} |")
 
-    lines.extend(["", "## 3. 개별 에이전트 전수조사 목록", "", "| 에이전트 | 유형 | 점수 | 등급 | 상태 | 코드 근거 파일 | 추정 목적 |", "| --- | --- | ---: | :---: | --- | --- | --- |"])
+    lines.extend(["", "## 3. 프로젝트별 내부 에이전트 전수조사 목록", "", "| 프로젝트(레포) | 내부 식별 에이전트 단위 | 유형 | 점수 | 등급 | 상태 | 추정 목적 |", "| --- | --- | --- | ---: | :---: | --- | --- |"])
     for ag in audit.get("agents", []):
-        purpose = ag.get("inferred_purpose", "").replace("|", "/")[:75]
-        ev = ", ".join(ag.get("evidence_paths", [])[:2]).replace("|", "/")
+        purpose = ag.get("inferred_purpose", "").replace("|", "/")[:65]
+        units = ag.get("agent_units", [])
+        unit_str = ", ".join(f"`{u['unit_name']}`({u.get('kind_label', u['kind'])})" for u in units[:4])
+        if len(units) > 4:
+            unit_str += f" 외 {len(units) - 4}개"
         lines.append(
-            f"| {ag['name']} | {ag['archetype_label']} | {ag['score']['total']} | {ag['score']['tier']} | {ag['usage_status']} | `{ev}` | {purpose} |"
-        )
-
-    if audit.get("agent_assisted_repos"):
-        assisted_names = ", ".join(r["name"] for r in audit["agent_assisted_repos"])
-        lines.extend(
-            [
-                "",
-                "## 4. 에이전트로 개발한 일반 프로젝트 (에이전트 점수 제외)",
-                "",
-                f"- 총 {len(audit['agent_assisted_repos'])}개: {assisted_names}",
-            ]
+            f"| {ag['name']} | {unit_str or '-'} | {ag['archetype_label']} | {ag['score']['total']} | {ag['score']['tier']} | {ag['usage_status']} | {purpose} |"
         )
 
     if audit.get("home_ecosystem"):
@@ -305,7 +307,7 @@ def render_report_md(audit: dict[str, Any]) -> str:
         lines.extend(
             [
                 "",
-                "## 5. 전역 홈 에이전트 생태계",
+                "## 4. 전역 홈 에이전트 생태계",
                 "",
                 f"- 감지된 생태계: {', '.join(he.get('present_ecosystems', []))}",
                 f"- 전역 스킬: {he.get('skills_count', 0)}개 · 훅: {he.get('hooks_count', 0)}개 · MCP 설정: {he.get('mcp_configs', 0)}개 · 세션 로그: {he.get('session_logs_count', 0)}개",

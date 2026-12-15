@@ -110,12 +110,25 @@ def anonymize_audit(audit: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
         if ag.get("path"):
             forbidden.append(str(ag["path"]))
 
+        safe_units = [
+            {
+                "unit_name": f"Unit-{u_idx:02d}",
+                "unit_id": f"{alias}/Unit-{u_idx:02d}",
+                "kind": str(u.get("kind", "agent-loop")),
+                "kind_label": str(u.get("kind_label", "")),
+                "kinds": [str(k) for k in u.get("kinds", [])],
+                "file_count": len(u.get("files", [])),
+            }
+            for u_idx, u in enumerate(ag.get("agent_units", []), start=1)
+        ]
+
         nda_agents.append(
             {
                 "name": alias,
                 "archetype": str(ag.get("archetype", "minimalist-loop")),
                 "archetype_label": str(ag.get("archetype_label", "")),
                 "capabilities": [str(c) for c in ag.get("capabilities", [])],
+                "agent_units": safe_units,
                 "purpose_domain": str(ag.get("purpose_domain", "General")),
                 "inferred_purpose": f"{ag.get('purpose_domain', 'General')} ({ag.get('archetype_label', '')})",
                 "usage_status": str(ag.get("usage_status", "")),
@@ -174,6 +187,7 @@ def anonymize_audit(audit: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     nda_summary = {
         "total_repos_scanned": raw_s.get("total_repos_scanned", 0),
         "agent_projects_count": raw_s.get("agent_projects_count", 0),
+        "total_agent_units": raw_s.get("total_agent_units", 0),
         "agent_assisted_count": raw_s.get("agent_assisted_count", 0),
         "non_agent_repos_count": raw_s.get("non_agent_repos_count", 0),
         "overall_score": raw_s.get("overall_score", 0.0),
