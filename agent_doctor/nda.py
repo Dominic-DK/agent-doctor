@@ -17,7 +17,7 @@ GIT_URL_RE = re.compile(r"(?:git@[^\s\"']+|https?://(?:github|gitlab|bitbucket)\
 STANDARD_ENUM_VALUES = {
     "nda", "pass", "warn", "fail", "n/a",
     "active", "used", "experimental", "dormant",
-    "code-agent", "declarative-agent", "mcp-server", "hook-mod",
+    "code-agent", "declarative-agent", "mcp-server", "hook-mod", "daemon-agent",
     "minimalist-loop", "harness-architect", "swarm-commander",
     "pipeline-operator", "bridge-toolsmith", "multi-channel-bot",
     "minimalist loop", "harness architect", "swarm commander",

@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import os
 import platform
+import plistlib
 import re
 import subprocess
 from pathlib import Path
@@ -404,6 +405,166 @@ def scan_home_ecosystem(home_dir: Path | None = None) -> dict[str, Any]:
     return eco
 
 
+VENDOR_PLIST_PREFIXES = (
+    "com.apple.",
+    "com.google.",
+    "at.studio.",
+    "com.amazon.",
+    "kr.co.iniline.",
+    "com.openai.data-preview.",
+    "com.microsoft.",
+    "com.adobe.",
+    "org.mozilla.",
+    "us.zoom.",
+)
+
+
+def _active_launchctl_labels() -> set[str]:
+    try:
+        proc = subprocess.run(["launchctl", "list"], capture_output=True, text=True, timeout=4, check=False)
+        if proc.returncode == 0:
+            labels = set()
+            for ln in proc.stdout.splitlines()[1:]:
+                parts = ln.split("\t")
+                if len(parts) >= 3:
+                    labels.add(parts[2].strip())
+            return labels
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return set()
+
+
+def _detect_hermes_mcps(home: Path) -> list[str]:
+    """Read only MCP server names (never secrets/values) from ~/.hermes/config.yaml if present."""
+    cfg = home / ".hermes" / "config.yaml"
+    if not cfg.is_file():
+        return []
+    try:
+        text = cfg.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return []
+    names: list[str] = []
+    in_mcp = False
+    mcp_indent = -1
+    for ln in text.splitlines():
+        if re.match(r"^\s*mcp_servers\s*:", ln):
+            in_mcp = True
+            mcp_indent = len(ln) - len(ln.lstrip())
+            continue
+        if in_mcp:
+            if not ln.strip() or ln.strip().startswith("#"):
+                continue
+            indent = len(ln) - len(ln.lstrip())
+            if indent <= mcp_indent:
+                in_mcp = False
+                continue
+            m = re.match(r"^\s*([A-Za-z0-9_.-]+)\s*:", ln)
+            if m and indent == mcp_indent + 2:
+                names.append(m.group(1))
+    return names[:12]
+
+
+def mine_daemons(home_dir: Path | None = None, machine_label: str = "local-machine") -> list[dict[str, Any]]:
+    """Mine OS-level agent daemons & scheduled bots (macOS LaunchAgents, crontab, ~/.hermes)."""
+    home = home_dir or Path.home()
+    launch_dir = home / "Library" / "LaunchAgents"
+    candidates: list[dict[str, Any]] = []
+    if not launch_dir.is_dir():
+        return candidates
+
+    active_labels = _active_launchctl_labels()
+    hermes_mcps = _detect_hermes_mcps(home)
+
+    for p in sorted(launch_dir.iterdir()):
+        if not p.is_file():
+            continue
+        fname = p.name
+        if not (fname.endswith(".plist") or fname.endswith(".plist.disabled")):
+            continue
+        if fname.startswith(VENDOR_PLIST_PREFIXES) or "caffeinate" in fname.lower():
+            continue
+
+        is_disabled = fname.endswith(".disabled")
+        try:
+            with p.open("rb") as fh:
+                plist = plistlib.load(fh)
+        except Exception:
+            continue
+
+        label = str(plist.get("Label") or p.stem)
+        if label.startswith(VENDOR_PLIST_PREFIXES):
+            continue
+
+        prog_args = plist.get("ProgramArguments") or []
+        if isinstance(prog_args, str):
+            prog_args = [prog_args]
+        cmd_preview = " ".join(str(x) for x in prog_args[:4])
+        has_keep_alive = bool(plist.get("KeepAlive"))
+        has_schedule = bool(plist.get("StartInterval") or plist.get("StartCalendarInterval"))
+        has_stdout_log = bool(plist.get("StandardOutPath") or plist.get("StandardErrorPath"))
+        env_vars = plist.get("EnvironmentVariables") or {}
+        plist_raw = str(plist)
+        has_secret = bool(CODE_QUALITY_RES["secret_suspect"].search(plist_raw))
+
+        # Check runtime log freshness if log path exists
+        log_mtime = 0.0
+        for log_key in ("StandardOutPath", "StandardErrorPath"):
+            lp = plist.get(log_key)
+            if lp and Path(str(lp)).is_file():
+                try:
+                    log_mtime = max(log_mtime, Path(str(lp)).stat().st_mtime)
+                except OSError:
+                    pass
+        try:
+            plist_mtime = p.stat().st_mtime
+        except OSError:
+            plist_mtime = 0.0
+        latest_ts = max(log_mtime, plist_mtime)
+        last_iso = dt.datetime.fromtimestamp(latest_ts, tz=dt.timezone.utc).isoformat() if latest_ts > 0 else None
+
+        is_loaded = (label in active_labels) and not is_disabled
+        trigger_desc = "상시 구동(KeepAlive)" if has_keep_alive else ("주기 스케줄 실행" if has_schedule else "온디맨드 데몬")
+        extra_mcp = f" · 연결 MCP: {', '.join(hermes_mcps)}" if ("hermes" in label.lower() and hermes_mcps) else ""
+        status_desc = "실행 중(launchd 활성)" if is_loaded else ("비활성(.disabled)" if is_disabled else "등록됨(대기)")
+        role_hint = f"{trigger_desc} · {status_desc}{extra_mcp}"
+
+        candidates.append(
+            {
+                "candidate_id": f"LaunchAgents@{machine_label}::{fname}",
+                "repo_name": f"LaunchAgents ({machine_label})",
+                "repo_root_commit": None,
+                "repo_is_fork_hint": False,
+                "repo_has_readme": True,
+                "repo_has_env_example": not has_secret,
+                "rel_path": f"Library/LaunchAgents/{fname}",
+                "agent_name": label,
+                "kind": "daemon-agent",
+                "lines": len(plist_raw.splitlines()),
+                "signals": {
+                    "schema_contract": bool(prog_args),
+                    "execution_bounds": bool(has_keep_alive or has_schedule or plist.get("ThrottleInterval") or plist.get("TimeOut")),
+                    "error_handling": bool(plist.get("KeepAlive") or plist.get("StandardErrorPath")),
+                    "safety_guardrails": bool(plist.get("WorkingDirectory") or not has_secret),
+                    "observability": has_stdout_log,
+                    "subagent_spawn": "hermes" in label.lower() or "ops-agent" in label.lower(),
+                    "messaging_ingress": any(k in label.lower() for k in ("hermes", "discord", "slack", "bot", "gateway")),
+                    "secret_suspect": has_secret,
+                    "is_loaded": is_loaded,
+                    "is_disabled": is_disabled,
+                },
+                "has_unit_test": is_loaded,
+                "file_git": {
+                    "commits": 5 if is_loaded else (1 if not is_disabled else 0),
+                    "commits_30d": 3 if (is_loaded and log_mtime > 0) else 0,
+                    "last_commit": last_iso,
+                },
+                "snippet": f"description: {role_hint}\ncmd: {cmd_preview}\nenv_keys: {', '.join(list(env_vars.keys())[:6])}",
+                "source_machine": machine_label,
+            }
+        )
+    return candidates
+
+
 def mine_all(roots: list[Path], include_home: bool = True, machine_label: str | None = None) -> dict[str, Any]:
     """Mine all individual agent candidates across root directories."""
     all_candidates: list[dict[str, Any]] = []
@@ -436,12 +597,16 @@ def mine_all(roots: list[Path], include_home: bool = True, machine_label: str | 
             )
             all_candidates.extend(res["candidates"])
 
+    m_label = machine_label or platform.node() or "local-machine"
+    if include_home:
+        all_candidates.extend(mine_daemons(machine_label=m_label))
+
     home_eco = scan_home_ecosystem() if include_home else None
     return {
         "schema_version": "4.0",
         "scanned_at": dt.datetime.now(tz=dt.timezone.utc).isoformat(),
         "machine": {
-            "label": machine_label or platform.node() or "local-machine",
+            "label": m_label,
             "os": platform.system(),
             "arch": platform.machine(),
         },

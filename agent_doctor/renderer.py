@@ -28,6 +28,7 @@ KIND_PALETTE: dict[str, tuple[str, str]] = {
     "declarative-agent": ("#059669", "#6ee7b7"),
     "mcp-server": ("#7c3aed", "#c4b5fd"),
     "hook-mod": ("#d97706", "#fcd34d"),
+    "daemon-agent": ("#e11d48", "#fda4af"),
 }
 
 
@@ -486,7 +487,7 @@ def render_dashboard_html(audit: dict[str, Any], is_nda: bool = False) -> str:
   <section class="card">
     <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
       <h2 style="margin:0;">내 에이전트 군단 (상위 24개 캐릭터 · 클릭하면 바로 필터링)</h2>
-      <span class="muted" style="font-size:0.8rem;">파랑: 코드 · 초록: 선언형 · 보라: MCP · 주황: 훅/모드</span>
+      <span class="muted" style="font-size:0.8rem;">파랑: 코드 · 초록: 선언형 · 보라: MCP · 주황: 훅/모드 · 로즈: 상시 데몬</span>
     </div>
     <div id="roster-grid" class="roster-grid"></div>
   </section>
@@ -534,6 +535,7 @@ def render_dashboard_html(audit: dict[str, Any], is_nda: bool = False) -> str:
         <button class="chip" data-kind="declarative-agent" type="button">선언형 (.md/.toml)</button>
         <button class="chip" data-kind="mcp-server" type="button">MCP 서버</button>
         <button class="chip" data-kind="hook-mod" type="button">실행형 훅/모드</button>
+        <button class="chip" data-kind="daemon-agent" type="button">상시 데몬/스케줄</button>
         <span style="width:1px;height:18px;background:var(--border-strong);margin:0 4px;"></span>
         <button class="chip active" data-status="all" type="button">전체 상태</button>
         <button class="chip" data-status="Active" type="button">Active</button>
@@ -573,6 +575,7 @@ def render_dashboard_html(audit: dict[str, Any], is_nda: bool = False) -> str:
     'declarative-agent': ['#059669', '#6ee7b7'],
     'mcp-server': ['#7c3aed', '#c4b5fd'],
     'hook-mod': ['#d97706', '#fcd34d'],
+    'daemon-agent': ['#e11d48', '#fda4af'],
   }};
 
   function botSvg(name, kind, tier, status, size = 34) {{

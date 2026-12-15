@@ -22,6 +22,7 @@ KIND_LABELS: dict[str, str] = {
     "declarative-agent": "선언형 에이전트 (.md/.toml)",
     "mcp-server": "MCP 서버",
     "hook-mod": "실행형 훅/모드",
+    "daemon-agent": "상시 데몬/스케줄",
 }
 
 DEFAULT_BENCHMARKS: dict[str, Any] = {
@@ -105,6 +106,8 @@ def _default_archetype(cand: dict[str, Any]) -> str:
     sig = cand.get("signals", {})
     low_repo = cand["repo_name"].lower()
     low_path = cand["rel_path"].lower()
+    if kind == "daemon-agent":
+        return "multi-channel-bot" if sig.get("messaging_ingress") else "pipeline-operator"
     if kind == "mcp-server":
         return "bridge-toolsmith"
     if kind == "hook-mod":
