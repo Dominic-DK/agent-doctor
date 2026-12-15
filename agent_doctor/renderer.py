@@ -72,7 +72,7 @@ def _radar_svg(axes: dict[str, float]) -> str:
         ratio = max(0.0, min(1.0, val / 20.0))
         data_pts.append(f"{cx + r * ratio * math.cos(ang):.1f},{cy + r * ratio * math.sin(ang):.1f}")
     return (
-        '<svg viewBox="0 0 296 268" width="296" height="268" role="img" aria-label="5-axis score radar">'
+        '<svg viewBox="-32 0 360 268" width="340" height="260" style="max-width:100%;height:auto;" role="img" aria-label="5-axis score radar">'
         + "".join(grid_lines) + "".join(spokes)
         + f'<polygon points="{" ".join(data_pts)}" class="radar-area" stroke-width="2.2"/>'
         + "".join(labels) + "</svg>"
