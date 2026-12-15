@@ -164,6 +164,28 @@ class AgentDoctorV5Test(unittest.TestCase):
             self.assertTrue(any("hard_stop_enabled=false" in w for w in by_name["ai.hermes.gateway"]["doctor_warnings"]))
             self.assertTrue(any("danger-full-access" in w for w in by_name["com.user.finance-daily"]["doctor_warnings"]))
 
+    def test_single_git_repo_and_orchestrator_loop_mining(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "my-foundry"
+            (repo / ".git").mkdir(parents=True)
+            (repo / "my_foundry").mkdir()
+            (repo / "tests").mkdir()
+            (repo / "README.md").write_text("# My Foundry\n", encoding="utf-8")
+            (repo / "my_foundry" / "runner.py").write_text(
+                "import logging\nASSEMBLE = 'assemble.py'\n"
+                "def run(max_retries=2):\n    attempt = 0\n    while attempt < max_retries:\n        attempt += 1\n",
+                encoding="utf-8",
+            )
+            (repo / "tests" / "test_my_foundry.py").write_text("def test_ok(): assert True\n", encoding="utf-8")
+
+            mined = mine_all([repo], include_home=False, machine_label="test-mac")
+            self.assertEqual(mined["repos_scanned_count"], 1)
+            self.assertEqual(len(mined["candidates"]), 1)
+            cand = mined["candidates"][0]
+            self.assertEqual(cand["repo_name"], "my-foundry")
+            self.assertEqual(cand["kind"], "code-agent")
+            self.assertTrue(cand["has_unit_test"])
+
 
 if __name__ == "__main__":
     unittest.main()

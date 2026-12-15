@@ -68,16 +68,16 @@ MAX_FILE_BYTES = 260_000
 
 # Strict patterns for real agent loops (excludes single-shot scripts/visualizers)
 CODE_AGENT_LOOP_RE = re.compile(
-    r"(?:\b(?:tool_use|tool_calls|function_call|agent_loop|max_turns|max_steps|max_iterations|"
+    r"(?:\b(?:tool_use|tool_calls|function_call|agent_loop|max_turns|max_steps|max_iterations|max_retries|"
     r"agents\.Runner|langgraph|crewai|autogen|pydantic_ai|invoke_subagent|define_subagent)\b"
     r"|\b(?:ROUNDS|STAGES)\s*="
-    r"|\bwhile\b[^\n]*\b(?:turn|step|round|loop|queue)\b)",
+    r"|\bwhile\b[^\n]*\b(?:turn|step|round|loop|queue|attempt|retry)\b)",
     re.I,
 )
 LLM_CALL_RE = re.compile(
     r"(?:\b(?:import|from)\s+[^#\n\"']*\b(?:anthropic|openai|google\.genai|litellm|ollama|langchain|langgraph|crewai|pydantic_ai|claude_agent_sdk)\b"
     r"""|(?:require\(|from\s+)["'](?:anthropic|@anthropic-ai/|openai|@google/genai|@langchain/|@ai-sdk/)"""
-    r"|\b(?:new\s+OpenAI|new\s+Anthropic|OpenAI\(|Anthropic\(|genai\.Client\(|claude\s+-p|codex\s+exec|SCRUM_MASTER_AGENT|hermes_cli)\b)"
+    r"|\b(?:new\s+OpenAI|new\s+Anthropic|OpenAI\(|Anthropic\(|genai\.Client\(|claude\s+-p|codex\s+exec|SCRUM_MASTER_AGENT|hermes_cli|assemble\.py|codex-exec)\b)"
 )
 MCP_SERVER_RE = re.compile(
     r"\b(FastMCP|mcp\.server|StdioServerTransport|@modelcontextprotocol/sdk/server|McpServer|ListToolsRequestSchema|CallToolRequestSchema)\b"
@@ -926,7 +926,11 @@ def mine_repository(repo_path: Path, spawn_counts: dict[str, int]) -> dict[str, 
 
         code_signals = {k: bool(pat.search(filtered)) for k, pat in CODE_QUALITY_RES.items()}
         name = _clean_agent_name(rel_path, kind)
-        has_test = any(stem.replace("-", "_") in t or stem in t or name.lower() in t for t in test_file_names)
+        repo_slug = repo_path.name.lower().replace("-", "_")
+        has_test = any(
+            stem.replace("-", "_") in t or stem in t or name.lower() in t or f"test_{repo_slug}" in t
+            for t in test_file_names
+        )
         candidates.append(
             {
                 "candidate_id": f"{repo_path.name}::{rel_path}",
@@ -1016,16 +1020,19 @@ def mine_all(roots: list[Path], include_home: bool = True, machine_label: str | 
         resolved = root.expanduser().resolve()
         if not resolved.exists():
             continue
-        children = [
-            p for p in sorted(resolved.iterdir())
-            if p.is_dir() and not p.name.startswith(".") and p.name not in SKIP_DIRS
-            and not p.name.endswith("-venv") and not (p / "pyvenv.cfg").exists()
-        ]
-        child_has_repos = any(
-            (c / ".git").exists() or (c / "README.md").exists() or (c / "package.json").exists() or (c / "pyproject.toml").exists() or any(c.glob("*.py"))
-            for c in children
-        )
-        targets = children if child_has_repos else [resolved]
+        if (resolved / ".git").exists():
+            targets = [resolved]
+        else:
+            children = [
+                p for p in sorted(resolved.iterdir())
+                if p.is_dir() and not p.name.startswith(".") and p.name not in SKIP_DIRS
+                and not p.name.endswith("-venv") and not (p / "pyvenv.cfg").exists()
+            ]
+            child_has_repos = any(
+                (c / ".git").exists() or (c / "README.md").exists() or (c / "package.json").exists() or (c / "pyproject.toml").exists() or any(c.glob("*.py"))
+                for c in children
+            )
+            targets = children if child_has_repos else [resolved]
         for target in targets:
             key = str(target.resolve())
             if key in seen:
