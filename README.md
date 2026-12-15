@@ -14,11 +14,16 @@
 git clone https://github.com/Dominic-DK/agent-doctor.git
 cd agent-doctor
 
-# 1) 내 최상위 프로젝트 루트 + 홈 에이전트 생태계 전수조사 (100% 로컬)
-python3 -m agent_doctor scan --root ~/Documents/GitHub --machine my-macbook --out ./out
+# 1) 1단계: 결정론 후보 채굴 (파일 절단 없이 개별 에이전트 추출, 100% 로컬)
+python3 -m agent_doctor mine --root ~/Documents/GitHub --machine home-macbook --out ./candidates-home.json
 
-# 2) 여러 장비(예: 집 맥북 + 회사 맥북) 결과를 하나로 바텀업 합산
-python3 -m agent_doctor merge home/audit.json work/audit.json --out ./out-merged
+# 2) 2단계: 에이전트(Claude/Gemini/Codex)에게 SKILL.md로 candidates.json 의미 판정 → verdicts.json
+
+# 3) 3단계: 다중 머신 병합 + 개별 에이전트 5축 채점 + 일반/NDA 대시보드 생성
+python3 -m agent_doctor build candidates-home.json candidates-work.json --verdicts verdicts.json --out ./out-merged
+
+# (오프라인 1줄 원샷 실행도 가능)
+python3 -m agent_doctor scan --root ~/Documents/GitHub --out ./out
 ```
 
 스킬(`SKILL.md`)을 Claude Code, Gemini(Antigravity), Codex에 그대로 넘겨서 실행할 수도 있습니다.

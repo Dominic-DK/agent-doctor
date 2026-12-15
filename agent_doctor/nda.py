@@ -1,4 +1,4 @@
-"""Whitelist-based NDA anonymization and independent value-level leak verification (v2)."""
+"""Whitelist-based NDA anonymization and independent value-level leak verification (v4.0)."""
 
 from __future__ import annotations
 
@@ -14,31 +14,19 @@ PATH_RE = re.compile(
 EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 GIT_URL_RE = re.compile(r"(?:git@[^\s\"']+|https?://(?:github|gitlab|bitbucket)\.[^\s\"']+)", re.I)
 
-# Standard enum / schema values that are never sensitive even if a repo shares the same word
 STANDARD_ENUM_VALUES = {
-    "nda",
-    "pass",
-    "warn",
-    "fail",
-    "n/a",
-    "active",
-    "used",
-    "experimental",
-    "dormant",
-    "prototype",
-    "active tool",
-    "production system",
-    "archived / dormant",
-    "minimalist-loop",
-    "harness-architect",
-    "swarm-commander",
-    "pipeline-operator",
-    "bridge-toolsmith",
-    "multi-channel-bot",
-    "claude",
-    "agents",
-    "gemini",
-    "codex",
+    "nda", "pass", "warn", "fail", "n/a",
+    "active", "used", "experimental", "dormant",
+    "code-agent", "declarative-agent", "mcp-server", "hook-mod",
+    "minimalist-loop", "harness-architect", "swarm-commander",
+    "pipeline-operator", "bridge-toolsmith", "multi-channel-bot",
+    "minimalist loop", "harness architect", "swarm commander",
+    "pipeline operator", "bridge & toolsmith", "multi-channel bot",
+    "bounds_rules", "io_contract", "model_tools", "role_clarity", "repo_docs",
+    "spec_depth", "unit_test", "schema_contract", "execution_bounds",
+    "secret_hygiene", "guardrails", "observability", "error_handling",
+    "implementation_depth", "file_commits", "activity", "verification",
+    "claude", "agents", "gemini", "codex",
 }
 
 
@@ -51,10 +39,13 @@ def _scrub_text(text: str) -> str:
 
 
 def _whitelist_score(score: dict[str, Any]) -> dict[str, Any]:
-    """Copy only safe numeric/structured fields from score; scrub check labels/details."""
-    safe_checks = []
-    for c in score.get("checks", []):
-        safe_checks.append(
+    return {
+        "total": score.get("total", 0.0),
+        "tier": str(score.get("tier", "D")),
+        "axes": dict(score.get("axes", {})),
+        "archetype_percentile": score.get("archetype_percentile", 50.0),
+        "archetype_top_percent": score.get("archetype_top_percent", 50.0),
+        "checks": [
             {
                 "id": str(c.get("id", "")),
                 "label": _scrub_text(str(c.get("label", ""))),
@@ -62,20 +53,13 @@ def _whitelist_score(score: dict[str, Any]) -> dict[str, Any]:
                 "weight": c.get("weight", 0),
                 "detail": _scrub_text(str(c.get("detail", ""))),
             }
-        )
-    return {
-        "total": score.get("total", 0.0),
-        "tier": str(score.get("tier", "D")),
-        "axes": dict(score.get("axes", {})),
-        "archetype_percentile": score.get("archetype_percentile", 50.0),
-        "archetype_top_percent": score.get("archetype_top_percent", 50.0),
-        "checks": safe_checks,
+            for c in score.get("checks", [])
+        ],
         "recommendations": [_scrub_text(str(r)) for r in score.get("recommendations", [])],
     }
 
 
 def _iter_leaf_strings(obj: Any):
-    """Yield only JSON value strings (never dict keys) for accurate leak verification."""
     if isinstance(obj, str):
         yield obj
     elif isinstance(obj, dict):
@@ -87,7 +71,7 @@ def _iter_leaf_strings(obj: Any):
 
 
 def anonymize_audit(audit: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
-    """Produce a strictly whitelisted NDA-safe copy of an audit payload and return forbidden tokens."""
+    """Produce a strictly whitelisted NDA-safe copy of a v4.0 audit payload."""
     forbidden: list[str] = []
 
     for m in audit.get("machines", [audit.get("machine", {})]):
@@ -95,101 +79,79 @@ def anonymize_audit(audit: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
         if lbl and lbl.lower() not in ("local-machine", "merged", "unknown") and len(lbl) >= 3:
             forbidden.append(lbl)
 
-    # Index-based alias assignment prevents collisions even when two agents share the same name
+    repo_alias_map: dict[str, str] = {}
+    agent_alias_map: dict[str, str] = {}
+
     nda_agents: list[dict[str, Any]] = []
-    alias_by_index: dict[int, str] = {}
-    name_to_aliases: dict[str, list[str]] = {}
-
     for idx, ag in enumerate(audit.get("agents", []), start=1):
-        alias = f"Agent-{idx:02d}"
-        alias_by_index[idx - 1] = alias
-        orig_name = str(ag.get("name", ""))
-        name_to_aliases.setdefault(orig_name, []).append(alias)
-        if len(orig_name) >= 3 and orig_name.lower() not in STANDARD_ENUM_VALUES:
-            forbidden.append(orig_name)
-        if ag.get("path"):
-            forbidden.append(str(ag["path"]))
+        rname = str(ag.get("repo_name", ""))
+        if rname not in repo_alias_map:
+            repo_alias_map[rname] = f"Project-{len(repo_alias_map) + 1:02d}"
+            if len(rname) >= 3 and rname.lower() not in STANDARD_ENUM_VALUES:
+                forbidden.append(rname)
+        r_alias = repo_alias_map[rname]
+        a_alias = f"Agent-{idx:03d}"
+        cid = str(ag.get("candidate_id", f"{rname}::{idx}"))
+        agent_alias_map[cid] = a_alias
 
-        safe_units = [
-            {
-                "unit_name": f"Unit-{u_idx:02d}",
-                "unit_id": f"{alias}/Unit-{u_idx:02d}",
-                "kind": str(u.get("kind", "agent-loop")),
-                "kind_label": str(u.get("kind_label", "")),
-                "kinds": [str(k) for k in u.get("kinds", [])],
-                "file_count": len(u.get("files", [])),
-            }
-            for u_idx, u in enumerate(ag.get("agent_units", []), start=1)
-        ]
+        orig_ag_name = str(ag.get("agent_name", ""))
+        if len(orig_ag_name) >= 4 and orig_ag_name.lower() not in STANDARD_ENUM_VALUES:
+            forbidden.append(orig_ag_name)
 
         nda_agents.append(
             {
-                "name": alias,
+                "candidate_id": f"{r_alias}::{a_alias}",
+                "agent_name": a_alias,
+                "repo_name": r_alias,
+                "rel_path": f"{a_alias}",
+                "kind": str(ag.get("kind", "code-agent")),
+                "kind_label": str(ag.get("kind_label", "")),
                 "archetype": str(ag.get("archetype", "minimalist-loop")),
                 "archetype_label": str(ag.get("archetype_label", "")),
-                "capabilities": [str(c) for c in ag.get("capabilities", [])],
-                "agent_units": safe_units,
-                "purpose_domain": str(ag.get("purpose_domain", "General")),
-                "inferred_purpose": f"{ag.get('purpose_domain', 'General')} ({ag.get('archetype_label', '')})",
+                "role_summary": f"{ag.get('archetype_label', '')} · {ag.get('kind_label', '')}",
                 "usage_status": str(ag.get("usage_status", "")),
-                "maturity_stage": str(ag.get("maturity_stage", "")),
-                "agent_confidence": ag.get("agent_confidence", 0.0),
-                "commit_count": ag.get("git", {}).get("commit_count", ag.get("commit_count", 0)),
-                "commits_30d": ag.get("git", {}).get("commits_30d", ag.get("commits_30d", 0)),
+                "lines": ag.get("lines", 0),
+                "has_unit_test": bool(ag.get("has_unit_test")),
+                "file_git": {"commits": ag.get("file_git", {}).get("commits", 0), "commits_30d": ag.get("file_git", {}).get("commits_30d", 0)},
                 "score": _whitelist_score(ag.get("score", {})),
             }
         )
 
-    for r in audit.get("agent_assisted_repos", []):
-        rn = str(r.get("name", ""))
-        if len(rn) >= 3 and rn.lower() not in STANDARD_ENUM_VALUES:
-            forbidden.append(rn)
+    nda_by_repo: dict[str, list[dict[str, Any]]] = {}
+    for ag in nda_agents:
+        nda_by_repo.setdefault(ag["repo_name"], []).append(ag)
 
-    for r in audit.get("non_agent_repos", []):
-        rn = str(r.get("name", ""))
-        if len(rn) >= 3 and rn.lower() not in STANDARD_ENUM_VALUES:
-            forbidden.append(rn)
+    nda_repos = [
+        {
+            "repo_name": r_alias,
+            "agent_count": len(ags),
+            "avg_score": round(sum(a["score"]["total"] for a in ags) / len(ags), 1),
+            "max_score": max(a["score"]["total"] for a in ags),
+            "kinds": {k: sum(1 for a in ags if a["kind"] == k) for k in sorted({a["kind"] for a in ags})},
+            "agents": ags,
+        }
+        for r_alias, ags in sorted(nda_by_repo.items(), key=lambda x: (-len(x[1]), x[0]))
+    ]
 
-    # Whitelist summary fields explicitly
     raw_s = audit.get("summary", {})
-    alias_cursor: dict[str, int] = {}
     safe_archetypes = []
-    for arch_item in raw_s.get("archetypes", []):
-        safe_ag_refs = []
-        for a in arch_item.get("agents", []):
-            orig = str(a.get("name", ""))
-            aliases = name_to_aliases.get(orig, ["Agent-XX"])
-            pos = alias_cursor.get(orig, 0)
-            chosen = aliases[min(pos, len(aliases) - 1)]
-            alias_cursor[orig] = pos + 1
-            safe_ag_refs.append(
-                {
-                    "name": chosen,
-                    "score": a.get("score", 0.0),
-                    "tier": str(a.get("tier", "D")),
-                    "usage_status": str(a.get("usage_status", "")),
-                    "maturity_stage": str(a.get("maturity_stage", "")),
-                    "purpose_domain": str(a.get("purpose_domain", "")),
-                }
-            )
+    for a in raw_s.get("archetypes", []):
         safe_archetypes.append(
             {
-                "archetype": str(arch_item.get("archetype", "")),
-                "label": str(arch_item.get("label", "")),
-                "count": arch_item.get("count", 0),
-                "avg_score": arch_item.get("avg_score", 0.0),
-                "max_score": arch_item.get("max_score", 0.0),
-                "min_score": arch_item.get("min_score", 0.0),
-                "agents": safe_ag_refs,
+                "archetype": str(a.get("archetype", "")),
+                "label": str(a.get("label", "")),
+                "count": a.get("count", 0),
+                "avg_score": a.get("avg_score", 0.0),
+                "max_score": a.get("max_score", 0.0),
+                "min_score": a.get("min_score", 0.0),
             }
         )
 
     nda_summary = {
-        "total_repos_scanned": raw_s.get("total_repos_scanned", 0),
-        "agent_projects_count": raw_s.get("agent_projects_count", 0),
-        "total_agent_units": raw_s.get("total_agent_units", 0),
-        "agent_assisted_count": raw_s.get("agent_assisted_count", 0),
-        "non_agent_repos_count": raw_s.get("non_agent_repos_count", 0),
+        "total_agents_count": raw_s.get("total_agents_count", 0),
+        "repos_with_agents_count": raw_s.get("repos_with_agents_count", 0),
+        "excluded_candidates_count": raw_s.get("excluded_candidates_count", 0),
+        "judged_by_agent": bool(raw_s.get("judged_by_agent", False)),
         "overall_score": raw_s.get("overall_score", 0.0),
         "overall_tier": str(raw_s.get("overall_tier", "D")),
         "home_ecosystem_bonus": raw_s.get("home_ecosystem_bonus", 0.0),
@@ -197,21 +159,16 @@ def anonymize_audit(audit: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
         "primary_archetype": str(raw_s.get("primary_archetype", "")),
         "primary_archetype_label": str(raw_s.get("primary_archetype_label", "")),
         "relative": dict(raw_s.get("relative", {})),
+        "kinds": list(raw_s.get("kinds", [])),
         "archetypes": safe_archetypes,
-        "capabilities": dict(raw_s.get("capabilities", {})),
     }
-
-    nda_machines = [
-        {"label": f"Machine-{i + 1}", "os": str(m.get("os", "unknown")), "arch": str(m.get("arch", "unknown"))}
-        for i, m in enumerate(audit.get("machines", [audit.get("machine", {})]))
-    ]
 
     he = audit.get("home_ecosystem")
     nda_payload: dict[str, Any] = {
-        "schema_version": str(audit.get("schema_version", "1.1")),
+        "schema_version": "4.0",
         "mode": "nda",
         "scanned_at": str(audit.get("scanned_at", ""))[:10],
-        "machines": nda_machines,
+        "machines": [{"label": f"Machine-{i + 1}", "os": str(m.get("os", "unknown")), "arch": str(m.get("arch", "unknown"))} for i, m in enumerate(audit.get("machines", [audit.get("machine", {})]))],
         "home_ecosystem": (
             {
                 "present_ecosystems": [str(e) for e in he.get("present_ecosystems", [])],
@@ -224,6 +181,7 @@ def anonymize_audit(audit: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
             else None
         ),
         "summary": nda_summary,
+        "repos": nda_repos,
         "agents": nda_agents,
     }
     return nda_payload, sorted(set(forbidden))
@@ -232,9 +190,7 @@ def anonymize_audit(audit: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
 def verify_nda_clean(nda_payload: dict[str, Any], forbidden_tokens: list[str]) -> list[str]:
     """Verify NDA payload by inspecting ONLY leaf value strings (never schema keys)."""
     leaks: list[str] = []
-    values = list(_iter_leaf_strings(nda_payload))
-
-    for val in values:
+    for val in _iter_leaf_strings(nda_payload):
         if SECRET_RE.search(val):
             leaks.append("SECRET_PATTERN")
         if PATH_RE.search(val):
@@ -243,19 +199,18 @@ def verify_nda_clean(nda_payload: dict[str, Any], forbidden_tokens: list[str]) -
             leaks.append("EMAIL_PATTERN")
         if GIT_URL_RE.search(val):
             leaks.append("GIT_URL_PATTERN")
-
         low_val = val.lower()
-        if low_val in STANDARD_ENUM_VALUES:
+        if low_val in STANDARD_ENUM_VALUES or any(
+            low_val.startswith(prefix) for prefix in ("bridge & toolsmith", "minimalist loop", "harness architect", "swarm commander", "pipeline operator", "multi-channel bot")
+        ):
             continue
         for tok in forbidden_tokens:
             if len(tok) >= 3 and re.search(rf"(?<![A-Za-z0-9]){re.escape(tok.lower())}(?![A-Za-z0-9])", low_val):
                 leaks.append(f"TOKEN:{tok}")
-
     return sorted(set(leaks))
 
 
 def build_opt_in_submission(nda_payload: dict[str, Any], forbidden_tokens: list[str] | None = None) -> dict[str, Any]:
-    """Build minimal anonymous numeric payload for opt-in benchmark submission with mandatory NDA check."""
     leaks = verify_nda_clean(nda_payload, forbidden_tokens or [])
     if leaks:
         raise RuntimeError(f"Refusing to build opt-in submission due to NDA leak: {leaks}")
@@ -267,6 +222,7 @@ def build_opt_in_submission(nda_payload: dict[str, Any], forbidden_tokens: list[
         "overall_tier": s["overall_tier"],
         "overall_axes": s["overall_axes"],
         "primary_archetype": s["primary_archetype"],
-        "agent_projects_count": s["agent_projects_count"],
+        "total_agents_count": s["total_agents_count"],
+        "kind_counts": {k["kind"]: k["count"] for k in s.get("kinds", [])},
         "archetype_counts": {a["archetype"]: a["count"] for a in s.get("archetypes", [])},
     }

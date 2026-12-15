@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-doctor"
-version = "0.2.1"
+version = "0.4.0"
 description = "Framework-agnostic deterministic auditor for local CLI & multi-channel AI agents with NDA-safe dashboards."
 readme = "README.md"
 requires-python = ">=3.9"
