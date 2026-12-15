@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>agent-doctor — 내 에이전트 전수조사 &amp; 자가 진단</title>
+<style>
+  :root { color-scheme: dark; --bg: #0b1120; --panel: #111827; --border: #1f2937; --text: #e5e7eb; --muted: #94a3b8; --accent: #38bdf8; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); line-height: 1.6; }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 40px 20px 72px; }
+  h1 { font-size: 2.1rem; margin: 0 0 8px; letter-spacing: -0.02em; }
+  .lead { color: var(--muted); font-size: 1.02rem; margin: 0 0 28px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 22px; margin-bottom: 20px; }
+  pre { background: #0f172a; padding: 14px; border-radius: 10px; overflow-x: auto; border: 1px solid var(--border); font-size: 0.85rem; }
+  .dropzone { border: 2px dashed #334155; border-radius: 12px; padding: 32px; text-align: center; cursor: pointer; transition: border-color .15s; }
+  .dropzone:hover, .dropzone.drag { border-color: var(--accent); background: rgba(56,189,248,0.06); }
+  .hidden { display: none; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-top: 14px; }
+  .kpi { background: #0f172a; border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+  .kpi small { display: block; color: var(--muted); font-size: 0.78rem; }
+  .kpi strong { font-size: 1.5rem; color: var(--accent); }
+  table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 0.9rem; }
+  th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 600; }
+  .note { font-size: 0.84rem; color: var(--muted); }
+  button { background: #0284c7; color: #fff; border: 0; padding: 10px 16px; border-radius: 8px; font-weight: 600; cursor: pointer; }
+  button:hover { background: #0369a1; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>agent-doctor</h1>
+  <p class="lead">내가 만든 에이전트·하네스·봇·MCP를 100% 로컬에서 전수조사하고, 절대점수·상대점수·NDA 공유 대시보드를 생성하는 오픈소스 진단 키트.</p>
+
+  <section class="card">
+    <h2>1. 내 에이전트에게 스킬 실행하기</h2>
+    <p class="note">Claude Code, Gemini(Antigravity), Codex 어디서나 아래 명령으로 100% 로컬 스캔을 실행합니다. 어떤 코드도 외부로 전송되지 않습니다.</p>
+    <pre>git clone https://github.com/Dominic-DK/agent-doctor.git
+cd agent-doctor
+python3 -m agent_doctor scan --root ~/Documents/GitHub --out ./agent-doctor-out</pre>
+    <p class="note">집 맥북 + 회사 맥북 결과를 하나로 합치려면: <code>python3 -m agent_doctor merge home/audit.json work/audit.json --out ./merged</code></p>
+  </section>
+
+  <section class="card">
+    <h2>2. 브라우저 로컬 뷰어 (서버 업로드 없음)</h2>
+    <p class="note">로컬에서 생성된 <code>audit-nda.json</code> (또는 <code>audit.json</code>)을 아래에 드래그하면 브라우저 메모리에서만 렌더링하고 <code>benchmarks.json</code>과 상대점수를 비교합니다.</p>
+    <div id="dropzone" class="dropzone">
+      <strong>audit-nda.json 파일을 여기에 드래그하거나 클릭해 선택하세요</strong>
+      <input id="file-input" type="file" accept=".json" class="hidden">
+    </div>
+  </section>
+
+  <section id="result-section" class="card hidden">
+    <h2>진단 결과 요약</h2>
+    <div class="grid" id="kpi-grid"></div>
+    <h3 style="margin-top:22px;">바텀업 유형(Archetype)별 집계</h3>
+    <table>
+      <thead><tr><th>유형</th><th>개수</th><th>평균 점수</th><th>최고 / 최저</th></tr></thead>
+      <tbody id="arch-tbody"></tbody>
+    </table>
+    <h3 style="margin-top:22px;">에이전트 목록</h3>
+    <table>
+      <thead><tr><th>이름</th><th>유형</th><th>점수</th><th>상태</th><th>도메인</th></tr></thead>
+      <tbody id="agent-tbody"></tbody>
+    </table>
+    <div style="margin-top:20px;">
+      <button id="copy-optin">익명 점수 공개용 JSON 복사 (Opt-in)</button>
+      <span id="copy-msg" class="note" style="margin-left:10px;"></span>
+    </div>
+  </section>
+</div>
+
+<script>
+const dz = document.getElementById('dropzone');
+const fi = document.getElementById('file-input');
+let lastLoaded = null;
+
+dz.addEventListener('click', () => fi.click());
+dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('drag'); });
+dz.addEventListener('dragleave', () => dz.classList.remove('drag'));
+dz.addEventListener('drop', (e) => {
+  e.preventDefault(); dz.classList.remove('drag');
+  if (e.dataTransfer.files[0]) readFile(e.dataTransfer.files[0]);
+});
+fi.addEventListener('change', () => { if (fi.files[0]) readFile(fi.files[0]); });
+
+function readFile(file) {
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const data = JSON.parse(reader.result);
+      renderData(data);
+    } catch (err) {
+      alert('유효한 JSON 파일이 아닙니다: ' + err.message);
+    }
+  };
+  reader.readAsText(file);
+}
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+}
+
+function renderData(data) {
+  lastLoaded = data;
+  const s = data.summary;
+  const rel = s.relative || {};
+  document.getElementById('result-section').classList.remove('hidden');
+  document.getElementById('kpi-grid').innerHTML = `
+    <div class="kpi"><small>종합 절대점수</small><strong>${esc(s.overall_score)} / 100 (${esc(s.overall_tier)})</strong></div>
+    <div class="kpi"><small>전체 상대점수</small><strong>상위 ${esc(rel.overall_top_percent)}%</strong></div>
+    <div class="kpi"><small>주력 유형</small><strong>${esc(s.primary_archetype_label)}</strong></div>
+    <div class="kpi"><small>식별 에이전트</small><strong>${esc(s.agent_projects_count)}개</strong></div>
+  `;
+  document.getElementById('arch-tbody').innerHTML = (s.archetypes || []).map(a =>
+    `<tr><td>${esc(a.label)}</td><td>${esc(a.count)}</td><td>${esc(a.avg_score)}</td><td>${esc(a.max_score)} / ${esc(a.min_score)}</td></tr>`
+  ).join('');
+  document.getElementById('agent-tbody').innerHTML = (data.agents || []).map(ag =>
+    `<tr><td>${esc(ag.name)}</td><td>${esc(ag.archetype_label)}</td><td>${esc(ag.score.total)} (${esc(ag.score.tier)})</td><td>${esc(ag.usage_status)}</td><td>${esc(ag.purpose_domain)}</td></tr>`
+  ).join('');
+}
+
+document.getElementById('copy-optin').addEventListener('click', () => {
+  if (!lastLoaded) return;
+  const s = lastLoaded.summary;
+  const payload = {
+    overall_score: s.overall_score,
+    overall_tier: s.overall_tier,
+    overall_axes: s.overall_axes,
+    primary_archetype: s.primary_archetype,
+    agent_projects_count: s.agent_projects_count,
+  };
+  navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
+  document.getElementById('copy-msg').textContent = '복사 완료! 공개 원할 때만 GitHub Issue/리더보드에 붙여넣으세요.';
+});
+</script>
+</body>
+</html>

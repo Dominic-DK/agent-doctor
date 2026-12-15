@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agent-doctor"
+version = "0.2.1"
+description = "Framework-agnostic deterministic auditor for local CLI & multi-channel AI agents with NDA-safe dashboards."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Dominic-DK" }]
+dependencies = []
+
+[project.scripts]
+agent-doctor = "agent_doctor.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["agent_doctor*"]

@@ -1,0 +1,22 @@
+# Local scan outputs (never commit personal audit data)
+out-*/
+agent-doctor-out/
+agent-doctor-merged/
+audit.json
+audit-nda.json
+opt-in-submission.json
+dashboard.html
+dashboard-nda.html
+report.md
+share-card.svg
+
+# Python / OS artifacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+dist/
+build/
+.DS_Store
