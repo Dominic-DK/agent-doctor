@@ -89,6 +89,12 @@ def render_dashboard_html(audit: dict[str, Any], is_nda: bool = False) -> str:
         )
         recs_html = "".join(f"<li>{html.escape(r)}</li>" for r in sc.get("recommendations", []))
         commits = ag.get("commit_count", ag.get("git", {}).get("commit_count", 0))
+        ev_paths = ag.get("evidence_paths", [])
+        ev_html = (
+            f'<div class="ag-meta"><span>에이전트 코드 근거: {html.escape(", ".join(ev_paths[:3]))}</span></div>'
+            if (not is_nda and ev_paths)
+            else ""
+        )
         agent_cards.append(
             f"""
             <details class="agent-card">
@@ -105,6 +111,7 @@ def render_dashboard_html(audit: dict[str, Any], is_nda: bool = False) -> str:
                   </div>
                 </div>
                 <p class="ag-purpose">{html.escape(ag.get('inferred_purpose', ''))}</p>
+                {ev_html}
                 <div class="ag-meta">
                   <span>상태: {html.escape(ag.get('usage_status', ''))}</span>
                   <span>성숙도: {html.escape(ag.get('maturity_stage', ''))}</span>
@@ -274,11 +281,12 @@ def render_report_md(audit: dict[str, Any]) -> str:
         names = ", ".join(f"{x['name']}({x['score']})" for x in a["agents"])
         lines.append(f"| {a['label']} | {a['count']} | {a['avg_score']} | {a['max_score']} | {a['min_score']} | {names} |")
 
-    lines.extend(["", "## 3. 개별 에이전트 전수조사 목록", "", "| 에이전트 | 유형 | 점수 | 등급 | 사용 상태 | 완성도 | 추정 목적 |", "| --- | --- | ---: | :---: | --- | --- | --- |"])
+    lines.extend(["", "## 3. 개별 에이전트 전수조사 목록", "", "| 에이전트 | 유형 | 점수 | 등급 | 상태 | 코드 근거 파일 | 추정 목적 |", "| --- | --- | ---: | :---: | --- | --- | --- |"])
     for ag in audit.get("agents", []):
-        purpose = ag.get("inferred_purpose", "").replace("|", "/")[:90]
+        purpose = ag.get("inferred_purpose", "").replace("|", "/")[:75]
+        ev = ", ".join(ag.get("evidence_paths", [])[:2]).replace("|", "/")
         lines.append(
-            f"| {ag['name']} | {ag['archetype_label']} | {ag['score']['total']} | {ag['score']['tier']} | {ag['usage_status']} | {ag['maturity_stage']} | {purpose} |"
+            f"| {ag['name']} | {ag['archetype_label']} | {ag['score']['total']} | {ag['score']['tier']} | {ag['usage_status']} | `{ev}` | {purpose} |"
         )
 
     if audit.get("agent_assisted_repos"):

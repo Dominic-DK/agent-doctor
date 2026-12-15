@@ -22,6 +22,17 @@ SKIP_DIRS = {
     ".ruff_cache",
     "dist",
     "build",
+    "_build",
+    "_workspace",
+    "third_party",
+    "external",
+    "submodules",
+    ".pptx-build",
+    "archive",
+    "art_runs",
+    "art_runs_bench",
+    "art_runs_regen",
+    "git-hooks",
     ".next",
     ".nuxt",
     "target",
@@ -59,9 +70,10 @@ MAX_FILES_PER_REPO = 450
 
 CODE_SIGNAL_PATTERNS: dict[str, list[re.Pattern[str]]] = {
     "llm_sdk": [
-        re.compile(r"\b(anthropic|openai|google\.genai|@google/genai|generativeai|litellm|ollama|vllm|openrouter)\b", re.I),
-        re.compile(r"\b(langchain|langgraph|crewai|autogen|pydantic_ai|smolagents|claude_agent_sdk|agents\.Runner)\b", re.I),
-        re.compile(r"\b(claude\s+-p|codex\s+exec|invoke_subagent|call_mcp_tool)\b", re.I),
+        re.compile(r"\b(?:import|from)\s+[^#\n\"']*\b(?:anthropic|openai|google\.genai|litellm|ollama|langchain|langgraph|crewai|autogen|pydantic_ai|smolagents|claude_agent_sdk)\b"),
+        re.compile(r"""(?:require\(|from\s+)["'](?:anthropic|@anthropic-ai/|openai|@google/genai|@langchain/|@ai-sdk/)"""),
+        re.compile(r"\b(?:new\s+OpenAI|new\s+Anthropic|OpenAI\(|Anthropic\(|genai\.Client\(|agents\.Runner)\b"),
+        re.compile(r"\b(claude\s+-p|codex\s+exec|invoke_subagent|call_mcp_tool)\b"),
     ],
     "mcp_signal": [
         re.compile(r"\b(modelcontextprotocol|FastMCP|mcp\.server|mcpServers|@modelcontextprotocol|mcp_server)\b", re.I),
@@ -275,7 +287,13 @@ def scan_repository(repo_path: Path) -> dict[str, Any]:
                 harness_files.append(rel_path)
             if lower_name == "skill.md":
                 skill_files.append(rel_path)
-            if "hook" in rel_path.lower() and ext in (".py", ".sh", ".js", ".ts", ".json"):
+            is_ui_or_git_hook = (
+                lower_name.startswith("use")
+                or ".svelte." in lower_name
+                or "git-hook" in rel_path.lower()
+                or lower_name in ("pre-commit.sh", "pre-push.sh", "commit-msg.sh")
+            )
+            if "hook" in rel_path.lower() and not is_ui_or_git_hook and ext in (".py", ".sh", ".js", ".ts", ".json"):
                 hook_files.append(rel_path)
                 if ext in (".py", ".sh", ".js", ".ts") and "test" not in rel_path.lower():
                     hook_code_files.append(rel_path)

@@ -74,15 +74,31 @@ def _classify_agent_relevance(repo: dict[str, Any], caps: list[str]) -> tuple[bo
         or (llm_cnt >= 2 and not has_app_marker and (sig.get("ingress_cli", 0) >= 1 or sig.get("ingress_schedule", 0) >= 1))
     )
 
-    # 2) Callable agent infra: MCP server implementation, executable hooks/mods, or dedicated governance harness
+    # 2) Callable agent infra: MCP server implementation, executable hooks/mods, or dedicated governance harness with code/hooks
     is_callable_infra = (
         mcp_impl_cnt >= 1
         or (hook_code_cnt >= 1 and not has_app_marker)
-        or (repo["purpose_domain"] == "Knowledge & Governance Harness" and repo["scanned_files"] >= 1 and not has_app_marker)
+        or (repo["purpose_domain"] == "Knowledge & Governance Harness" and (hook_code_cnt >= 1 or loop_cnt >= 1 or len(repo["harness_files"]) >= 1) and repo["scanned_files"] >= 2 and not has_app_marker)
     )
 
     # Consumer/web/mobile apps without MCP server impl or real agent loop are NOT agents themselves
     if has_app_marker and mcp_impl_cnt == 0 and loop_cnt == 0 and not (llm_cnt >= 1 and msg_cnt >= 1):
+        is_runtime_agent = False
+        is_callable_infra = False
+
+    # Build explicit evidence file list so users can immediately see WHERE the agent lives
+    sf = repo.get("signal_files", {})
+    evidence_paths: list[str] = []
+    for key in ("agent_loop", "mcp_server_impl", "subagent_spawn", "llm_sdk"):
+        for p in sf.get(key, [])[:2]:
+            if p not in evidence_paths:
+                evidence_paths.append(p)
+    for p in repo.get("hook_code_files", [])[:2]:
+        if p not in evidence_paths:
+            evidence_paths.append(p)
+
+    # Never classify as agent if there is zero concrete code evidence
+    if not evidence_paths:
         is_runtime_agent = False
         is_callable_infra = False
 
@@ -119,7 +135,7 @@ def _classify_agent_relevance(repo: dict[str, Any], caps: list[str]) -> tuple[bo
 
     is_agent = project_class in ("agent-runtime", "agent-callable-infra")
     confidence = min(1.0, round(score, 2))
-    return is_agent, project_class, confidence, reasons
+    return is_agent, project_class, confidence, reasons, evidence_paths[:4]
 
 
 def _classify_archetype(repo: dict[str, Any], caps: list[str]) -> str:
@@ -212,7 +228,7 @@ def analyze_discovery(discovery: dict[str, Any]) -> dict[str, Any]:
 
     for repo in discovery["repositories"]:
         caps = _detect_capabilities(repo)
-        is_agent, project_class, confidence, reasons = _classify_agent_relevance(repo, caps)
+        is_agent, project_class, confidence, reasons, evidence_paths = _classify_agent_relevance(repo, caps)
         archetype = _classify_archetype(repo, caps)
         usage, maturity = _infer_usage_and_maturity(repo)
         inferred_purpose = _infer_purpose(repo, archetype)
@@ -223,6 +239,7 @@ def analyze_discovery(discovery: dict[str, Any]) -> dict[str, Any]:
             "project_class": project_class,
             "agent_confidence": confidence,
             "detection_reasons": reasons,
+            "evidence_paths": evidence_paths,
             "capabilities": caps,
             "archetype": archetype,
             "archetype_label": ARCHETYPE_LABELS[archetype],
