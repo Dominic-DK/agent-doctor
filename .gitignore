@@ -2,6 +2,8 @@
 out-*/
 agent-doctor-out/
 agent-doctor-merged/
+.claude/
+_workspace/
 audit.json
 audit-nda.json
 opt-in-submission.json

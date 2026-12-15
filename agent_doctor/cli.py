@@ -1,4 +1,4 @@
-"""CLI entrypoint for agent-doctor v4.0 (mine, build, scan, merge)."""
+"""CLI entrypoint for agent-doctor v5.0 (mine, build, scan, prescribe, merge)."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from typing import Any
 from .merger import merge_mined
 from .miner import mine_all
 from .nda import anonymize_audit, build_opt_in_submission, verify_nda_clean
+from .prescriber import prescribe_audit, render_prescriptions_md
 from .renderer import render_dashboard_html, render_report_md, render_share_card_svg
 from .scorer import load_benchmarks, score_and_aggregate
 
@@ -101,8 +102,76 @@ def cmd_scan(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_prescribe(args: argparse.Namespace) -> int:
+    """Generate repair prescriptions from an existing audit.json."""
+    target = Path(args.target)
+    audit_path = target / "audit.json" if target.is_dir() else target
+    if not target.exists() or not audit_path.is_file():
+        print(f"[agent-doctor] 오류: audit.json 파일을 찾을 수 없습니다: {audit_path}", file=sys.stderr)
+        return 2
+    try:
+        audit = json.loads(audit_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        print(f"[agent-doctor] 오류: audit.json을 읽을 수 없습니다 ({audit_path}): {exc}", file=sys.stderr)
+        return 2
+    if not isinstance(audit, dict):
+        print(f"[agent-doctor] 오류: audit.json 최상위 값은 객체여야 합니다: {audit_path}", file=sys.stderr)
+        return 2
+    live_agents = audit.get("live_agents")
+    summary = audit.get("summary")
+    if not isinstance(live_agents, list) or not isinstance(summary, dict):
+        print(f"[agent-doctor] 오류: 유효한 audit.json이 아닙니다 (live_agents 배열과 summary 객체가 필요합니다): {audit_path}", file=sys.stderr)
+        return 2
+    if any(not isinstance(agent, dict) for agent in live_agents):
+        print(f"[agent-doctor] 오류: audit.json의 live_agents 항목은 모두 객체여야 합니다: {audit_path}", file=sys.stderr)
+        return 2
+    for agent in live_agents:
+        score = agent.get("score")
+        if score is not None and not isinstance(score, dict):
+            print(f"[agent-doctor] 오류: audit.json의 각 score는 객체여야 합니다: {audit_path}", file=sys.stderr)
+            return 2
+        if isinstance(score, dict):
+            checks = score.get("checks", [])
+            if not isinstance(checks, list) or any(not isinstance(check, dict) for check in checks):
+                print(f"[agent-doctor] 오류: audit.json의 score.checks는 객체 배열이어야 합니다: {audit_path}", file=sys.stderr)
+                return 2
+    if args.top is not None and args.top <= 0:
+        print("[agent-doctor] 오류: --top은 1 이상의 정수여야 합니다.", file=sys.stderr)
+        return 2
+
+    report = prescribe_audit(
+        audit,
+        include_warn=args.include_warn,
+        agent_filter=args.agent,
+        top_n=args.top,
+    )
+    markdown = render_prescriptions_md(report)
+    if args.out:
+        out_path = Path(args.out)
+        try:
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            if out_path.suffix.lower() == ".json":
+                out_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            else:
+                out_path.write_text(markdown, encoding="utf-8")
+        except OSError as exc:
+            print(f"[agent-doctor] 오류: 처방 결과를 저장할 수 없습니다 ({out_path}): {exc}", file=sys.stderr)
+            return 2
+
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    else:
+        summary = report["summary"]
+        print(
+            f"[agent-doctor] 처방 완료: 에이전트 {summary['agents_evaluated']}개 · "
+            f"수리 필요 {summary['agents_needing_fixes']}개 · 처방 {summary['total_prescriptions']}개"
+        )
+        print(markdown, end="")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="agent-doctor", description="v4.0 Hybrid deterministic+agent auditor at individual agent granularity.")
+    p = argparse.ArgumentParser(prog="agent-doctor", description="v5.0 Hybrid deterministic+agent auditor with individual agent prescriptions.")
     sub = p.add_subparsers(dest="command", required=True)
 
     mn = sub.add_parser("mine", help="Stage 1: Exhaustively mine individual agent candidates to candidates.json.")
@@ -127,6 +196,15 @@ def build_parser() -> argparse.ArgumentParser:
     sc.add_argument("--verdicts", default=None, help="Optional verdicts.json.")
     sc.add_argument("--benchmarks", default=None, help="Optional custom benchmarks.json.")
     sc.set_defaults(func=cmd_scan)
+
+    pr = sub.add_parser("prescribe", help="Generate repair prescriptions from audit.json.")
+    pr.add_argument("target", help="audit.json file or directory containing audit.json.")
+    pr.add_argument("--agent", default=None, help="Filter by agent name, candidate ID, repository, or path.")
+    pr.add_argument("--include-warn", action="store_true", help="Include WARN checks as partial recovery opportunities.")
+    pr.add_argument("--top", type=int, default=None, help="Show at most N agents, ordered by recoverable points.")
+    pr.add_argument("--out", default=None, help="Optional output file (.json for JSON, otherwise Markdown).")
+    pr.add_argument("--json", action="store_true", help="Print the prescription report as JSON.")
+    pr.set_defaults(func=cmd_prescribe)
 
     return p
 

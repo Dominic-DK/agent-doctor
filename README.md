@@ -24,6 +24,9 @@ python3 -m agent_doctor build candidates-home.json candidates-work.json --verdic
 
 # (오프라인 1줄 원샷 실행도 가능)
 python3 -m agent_doctor scan --root ~/Documents/GitHub --out ./out
+
+# 4) 진단 결과 기반 수리 처방전 · 예상 회복 점수 · 패치 초안 생성
+python3 -m agent_doctor prescribe ./out --include-warn --top 5 --out ./prescriptions.md
 ```
 
 스킬(`SKILL.md`)을 Claude Code, Gemini(Antigravity), Codex에 그대로 넘겨서 실행할 수도 있습니다.

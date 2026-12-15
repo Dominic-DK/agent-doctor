@@ -41,3 +41,11 @@ python3 -m agent_doctor build candidates-home.json candidates-work.json --verdic
 
 - 일반 버전(`dashboard.html`)과 NDA 익명 버전(`dashboard-nda.html`, `audit-nda.json`, `share-card.svg`)이 동시에 생성되며, 모든 NDA 산출물은 리프 값 독립 누출 검증을 통과해야만 기록된다.
 - 대시보드 UI/UX를 수정하거나 새로 렌더링할 때는 반드시 `UI_DESIGN.md`의 규칙(3초 요약, 기본 접힘, 날것의 코드 첫 줄 금지, 클린 라이트 기본 + 다크 토글, 검색·필터·3-뷰 전환)을 따른다.
+
+## 4단계: 진단 결과 기반 수리 처방 (`prescribe`)
+
+```bash
+python3 -m agent_doctor prescribe ./agent-doctor-out --include-warn --top 5 --out ./prescriptions.md
+```
+
+- `audit.json`의 `FAIL`(옵션 시 `WARN`) 체크를 축별 가중치 기준으로 역산해 예상 회복 점수, 유형별 패치 초안, 수리 프롬프트를 생성한다.
