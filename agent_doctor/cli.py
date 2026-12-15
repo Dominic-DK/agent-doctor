@@ -74,7 +74,11 @@ def cmd_build(args: argparse.Namespace) -> int:
     paths = _write_outputs(audit, Path(args.out))
     s = audit["summary"]
     rel = s["relative"]
-    print(f"[agent-doctor] 진단 완료: {s['repos_with_agents_count']}개 프로젝트 내 {s['total_agents_count']}개 개별 에이전트 (제외 {s['excluded_candidates_count']}건)")
+    print(
+        f"[agent-doctor] 진단 완료: 실전 에이전트 {s['live_agents_count']}개 "
+        f"(데몬 {s['daemon_agents_count']} · 루프 {s['loop_agents_count']} · 서브 {s['active_subagents_count']}) "
+        f"| 정리 후보 초안 {s['archived_drafts_count']}개 | 인프라 {s['supporting_infra_count']}개"
+    )
     print(f"[agent-doctor] 종합 절대점수: {s['overall_score']}/100 (Tier {s['overall_tier']}) | 전체 상위 {rel['overall_top_percent']}% | 주력 유형({s['primary_archetype_label']}) 상위 {rel['archetype_top_percent']}%")
     print(f"[agent-doctor] 생성 완료: {paths['dashboard']} / NDA: {paths['dashboard_nda']}")
     return 0
