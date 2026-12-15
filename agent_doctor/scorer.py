@@ -121,12 +121,32 @@ def _default_archetype(cand: dict[str, Any]) -> str:
 
 
 def _default_role_summary(cand: dict[str, Any]) -> str:
+    """Extract clean human-readable role description (never raw shebangs or YAML key headers)."""
     snippet = cand.get("snippet", "")
+    # 1) Prefer explicit YAML/TOML description field
     for ln in snippet.splitlines():
-        clean = ln.strip().lstrip("#\"'/*- ").rstrip("\"'")
-        if len(clean) >= 14 and not clean.startswith(("import ", "from ", "const ", "export ", "#!", "name =", "model =")):
+        stripped = ln.strip()
+        low = stripped.lower()
+        if low.startswith(("description:", "description =")):
+            val = stripped.split(":", 1)[1] if ":" in stripped else stripped.split("=", 1)[1]
+            val = val.strip().strip("\"'")
+            if len(val) >= 6:
+                return val[:120]
+
+    # 2) Otherwise pick first meaningful prose/docstring/comment line
+    skip_prefixes = (
+        "#!", "!/", "---", "name:", "name =", "model:", "model =", "tools:", "tools =",
+        "import ", "from ", "const ", "let ", "var ", "export ", "def ", "class ", "async ",
+        "license:", "version:", "sandbox", "reasoning_effort", "```",
+    )
+    for ln in snippet.splitlines():
+        raw = ln.strip()
+        if any(raw.lower().startswith(p) for p in skip_prefixes):
+            continue
+        clean = raw.lstrip("#\"'/*-> ").rstrip("\"'")
+        if len(clean) >= 14 and not clean.startswith(("{", "}", "[", "]", "http", "//", "!/")):
             return clean[:120]
-    return f"{cand['repo_name']} 내부의 {KIND_LABELS.get(cand['kind'], cand['kind'])} ({cand['agent_name']})"
+    return f"{cand['repo_name']} 내부 {KIND_LABELS.get(cand['kind'], cand['kind'])} ({cand['agent_name']})"
 
 
 def score_single_agent(cand: dict[str, Any], usage: str) -> dict[str, Any]:
