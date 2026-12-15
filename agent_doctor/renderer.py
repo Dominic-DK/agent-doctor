@@ -23,6 +23,67 @@ AXIS_LABELS: list[tuple[str, str]] = [
 ]
 
 
+KIND_PALETTE: dict[str, tuple[str, str]] = {
+    "code-agent": ("#2563eb", "#93c5fd"),
+    "declarative-agent": ("#059669", "#6ee7b7"),
+    "mcp-server": ("#7c3aed", "#c4b5fd"),
+    "hook-mod": ("#d97706", "#fcd34d"),
+}
+
+
+def _bot_avatar_svg(name: str, kind: str, tier: str, status: str, size: int = 34) -> str:
+    """Generate a deterministic cute 8x8 symmetric pixel-bot SVG avatar (zero external deps)."""
+    h = 2166136261
+    for ch in f"{name}:{kind}":
+        h = ((h ^ ord(ch)) * 16777619) & 0xFFFFFFFF
+    body, accent = KIND_PALETTE.get(kind, ("#334155", "#94a3b8"))
+
+    rects: list[str] = []
+    # Top accessory by kind
+    if kind == "code-agent":
+        rects.append(f'<rect x="3" y="0" width="2" height="1" fill="{accent}"/>')
+        rects.append(f'<rect x="3.5" y="1" width="1" height="1" fill="{body}"/>')
+    elif kind == "declarative-agent":
+        rects.append(f'<rect x="2" y="0" width="1" height="1" fill="{accent}"/>')
+        rects.append(f'<rect x="3.5" y="0" width="1" height="1" fill="{accent}"/>')
+        rects.append(f'<rect x="5" y="0" width="1" height="1" fill="{accent}"/>')
+        rects.append(f'<rect x="2" y="1" width="4" height="1" fill="{accent}"/>')
+    elif kind == "mcp-server":
+        rects.append(f'<rect x="1" y="1" width="1" height="2" fill="{accent}"/>')
+        rects.append(f'<rect x="6" y="1" width="1" height="2" fill="{accent}"/>')
+    else:
+        rects.append(f'<rect x="2" y="0" width="4" height="1" fill="{accent}"/>')
+
+    # Symmetric 4x4 face/body matrix (cols 1..4 mirrored to 6..3, rows 2..6)
+    for r in range(2, 7):
+        for c in range(1, 4):
+            bit = (h >> ((r - 2) * 3 + (c - 1))) & 1
+            always_core = (r in (3, 4, 5) and c in (2, 3))
+            if bit or always_core:
+                rects.append(f'<rect x="{c}" y="{r}" width="1" height="1" fill="{body}"/>')
+                rects.append(f'<rect x="{7 - c}" y="{r}" width="1" height="1" fill="{body}"/>')
+
+    # Feet
+    rects.append(f'<rect x="2" y="7" width="1" height="1" fill="{accent}"/>')
+    rects.append(f'<rect x="5" y="7" width="1" height="1" fill="{accent}"/>')
+
+    # Eyes / expression by status & tier
+    if status == "Dormant":
+        rects.append('<rect x="2" y="4" width="1.2" height="0.45" fill="#ffffff"/>')
+        rects.append('<rect x="4.8" y="4" width="1.2" height="0.45" fill="#ffffff"/>')
+        rects.append('<text x="6.4" y="2.2" font-size="2.1" font-weight="800" fill="#94a3b8">z</text>')
+    elif tier in ("S", "A"):
+        rects.append('<rect x="2.1" y="3.5" width="1.1" height="1.1" rx="0.2" fill="#ffffff"/>')
+        rects.append('<rect x="4.8" y="3.5" width="1.1" height="1.1" rx="0.2" fill="#ffffff"/>')
+        rects.append('<rect x="3" y="5.3" width="2" height="0.5" rx="0.2" fill="#ffffff"/>')
+    else:
+        rects.append('<rect x="2.2" y="3.6" width="1" height="1" fill="#ffffff"/>')
+        rects.append('<rect x="4.8" y="3.6" width="1" height="1" fill="#ffffff"/>')
+        rects.append('<rect x="3.2" y="5.4" width="1.6" height="0.45" fill="#ffffff"/>')
+
+    return f'<svg viewBox="0 0 8 8" width="{size}" height="{size}" shape-rendering="crispEdges" aria-hidden="true">{"".join(rects)}</svg>'
+
+
 def _radar_svg(axes: dict[str, float]) -> str:
     cx, cy, r = 145, 132, 86
     n = len(AXIS_LABELS)
@@ -105,11 +166,13 @@ def render_dashboard_html(audit: dict[str, Any], is_nda: bool = False) -> str:
             return f'<p class="muted">{html.escape(empty_msg)}</p>'
         rows = []
         for it in items:
+            avatar = _bot_avatar_svg(it["name"], it["kind"], it["tier"], it["status"], size=32)
             rows.append(
                 f"""<div class="mini-row">
                   <div class="mini-left">
+                    <span class="bot-avatar-inline">{avatar}</span>
                     <span class="tier tier-{html.escape(it['tier'])}">{html.escape(it['tier'])}</span>
-                    <div>
+                    <div style="min-width:0;">
                       <div class="mini-title">{html.escape(it['name'])} <span class="mini-repo">{html.escape(it['repo'])}</span></div>
                       <div class="mini-sub">{html.escape(it['kind_label'])} · {html.escape(it['status'])}</div>
                     </div>
@@ -233,7 +296,9 @@ def render_dashboard_html(audit: dict[str, Any], is_nda: bool = False) -> str:
   .score-num {{ font-size: 3.1rem; font-weight: 800; letter-spacing: -0.03em; color: var(--accent); line-height: 1; }}
   .score-denom {{ font-size: 1.1rem; color: var(--muted); font-weight: 600; }}
   .tier-pill {{
-    padding: 4px 10px; border-radius: 8px; font-weight: 800; font-size: 0.9rem;
+    display: inline-flex; align-items: center; justify-content: center;
+    width: auto; height: auto; padding: 5px 12px; border-radius: 999px;
+    font-weight: 800; font-size: 0.86rem; white-space: nowrap; line-height: 1.2;
   }}
   .insight-line {{
     margin: 14px 0 16px; padding: 11px 14px; background: var(--surface-sub);
@@ -265,6 +330,24 @@ def render_dashboard_html(audit: dict[str, Any], is_nda: bool = False) -> str:
   .mini-repo {{ color: var(--muted); font-weight: 400; font-size: 0.82rem; margin-left: 4px; }}
   .mini-sub {{ color: var(--subtle); font-size: 0.8rem; }}
   .mini-score {{ font-weight: 800; font-size: 1rem; color: var(--text); }}
+
+  /* Roster Gallery */
+  .roster-grid {{
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+    gap: 10px;
+  }}
+  .bot-tile {{
+    background: var(--surface-sub); border: 1px solid var(--border); border-radius: 12px;
+    padding: 10px 8px; text-align: center; cursor: pointer;
+    transition: transform .12s, border-color .12s, background .12s;
+  }}
+  .bot-tile:hover {{ transform: translateY(-2px); border-color: var(--accent); background: var(--surface); }}
+  .bot-tile-name {{
+    font-size: 0.78rem; font-weight: 700; margin-top: 6px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }}
+  .bot-tile-sub {{ font-size: 0.72rem; color: var(--muted); }}
+  .bot-avatar-inline {{ display: inline-flex; align-items: center; flex-shrink: 0; }}
 
   /* Tier Badges */
   .tier {{
@@ -382,7 +465,7 @@ def render_dashboard_html(audit: dict[str, Any], is_nda: bool = False) -> str:
       <div class="score-row">
         <span class="score-num">{s['overall_score']}</span>
         <span class="score-denom">/ 100</span>
-        <span class="tier tier-{html.escape(s['overall_tier'])} tier-pill">Tier {html.escape(s['overall_tier'])}</span>
+        <span class="tier-{html.escape(s['overall_tier'])} tier-pill">Tier {html.escape(s['overall_tier'])}</span>
         <span class="muted" style="font-size:0.9rem;">전체 상위 <strong>{rel['overall_top_percent']}%</strong> · {html.escape(s['primary_archetype_label'])} 내 상위 <strong>{rel['archetype_top_percent']}%</strong></span>
       </div>
       <div class="insight-line">
@@ -399,7 +482,16 @@ def render_dashboard_html(audit: dict[str, Any], is_nda: bool = False) -> str:
     </div>
   </section>
 
-  <!-- 2층: 행동 우선순위 Top 5 -->
+  <!-- 2층: 내 에이전트 군단 캐릭터 갤러리 (클릭 시 바로 탐색) -->
+  <section class="card">
+    <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+      <h2 style="margin:0;">내 에이전트 군단 (상위 24개 캐릭터 · 클릭하면 바로 필터링)</h2>
+      <span class="muted" style="font-size:0.8rem;">파랑: 코드 · 초록: 선언형 · 보라: MCP · 주황: 훅/모드</span>
+    </div>
+    <div id="roster-grid" class="roster-grid"></div>
+  </section>
+
+  <!-- 2.5층: 행동 우선순위 Top 5 -->
   <section class="two-col">
     <div class="card" style="margin-bottom:0;">
       <h2>가장 잘 만든 에이전트 Top 5</h2>
@@ -475,6 +567,70 @@ def render_dashboard_html(audit: dict[str, Any], is_nda: bool = False) -> str:
   const state = {{ view: 'projects', kind: 'all', status: 'all', q: '', sort: 'score-desc' }};
 
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, m => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[m]));
+
+  const KIND_COLORS = {{
+    'code-agent': ['#2563eb', '#93c5fd'],
+    'declarative-agent': ['#059669', '#6ee7b7'],
+    'mcp-server': ['#7c3aed', '#c4b5fd'],
+    'hook-mod': ['#d97706', '#fcd34d'],
+  }};
+
+  function botSvg(name, kind, tier, status, size = 34) {{
+    let h = 2166136261 >>> 0;
+    const seed = name + ':' + kind;
+    for (let i = 0; i < seed.length; i++) {{
+      h = Math.imul(h ^ seed.charCodeAt(i), 16777619) >>> 0;
+    }}
+    const [body, accent] = KIND_COLORS[kind] || ['#334155', '#94a3b8'];
+    let r = '';
+    if (kind === 'code-agent') {{
+      r += `<rect x="3" y="0" width="2" height="1" fill="${{accent}}"/><rect x="3.5" y="1" width="1" height="1" fill="${{body}}"/>`;
+    }} else if (kind === 'declarative-agent') {{
+      r += `<rect x="2" y="0" width="1" height="1" fill="${{accent}}"/><rect x="3.5" y="0" width="1" height="1" fill="${{accent}}"/><rect x="5" y="0" width="1" height="1" fill="${{accent}}"/><rect x="2" y="1" width="4" height="1" fill="${{accent}}"/>`;
+    }} else if (kind === 'mcp-server') {{
+      r += `<rect x="1" y="1" width="1" height="2" fill="${{accent}}"/><rect x="6" y="1" width="1" height="2" fill="${{accent}}"/>`;
+    }} else {{
+      r += `<rect x="2" y="0" width="4" height="1" fill="${{accent}}"/>`;
+    }}
+    for (let row = 2; row < 7; row++) {{
+      for (let col = 1; col < 4; col++) {{
+        const bit = (h >>> ((row - 2) * 3 + (col - 1))) & 1;
+        if (bit || (row >= 3 && row <= 5 && col >= 2)) {{
+          r += `<rect x="${{col}}" y="${{row}}" width="1" height="1" fill="${{body}}"/><rect x="${{7 - col}}" y="${{row}}" width="1" height="1" fill="${{body}}"/>`;
+        }}
+      }}
+    }}
+    r += `<rect x="2" y="7" width="1" height="1" fill="${{accent}}"/><rect x="5" y="7" width="1" height="1" fill="${{accent}}"/>`;
+    if (status === 'Dormant') {{
+      r += `<rect x="2" y="4" width="1.2" height="0.45" fill="#fff"/><rect x="4.8" y="4" width="1.2" height="0.45" fill="#fff"/><text x="6.4" y="2.2" font-size="2.1" font-weight="800" fill="#94a3b8">z</text>`;
+    }} else if (tier === 'S' || tier === 'A') {{
+      r += `<rect x="2.1" y="3.5" width="1.1" height="1.1" rx="0.2" fill="#fff"/><rect x="4.8" y="3.5" width="1.1" height="1.1" rx="0.2" fill="#fff"/><rect x="3" y="5.3" width="2" height="0.5" rx="0.2" fill="#fff"/>`;
+    }} else {{
+      r += `<rect x="2.2" y="3.6" width="1" height="1" fill="#fff"/><rect x="4.8" y="3.6" width="1" height="1" fill="#fff"/><rect x="3.2" y="5.4" width="1.6" height="0.45" fill="#fff"/>`;
+    }}
+    return `<svg viewBox="0 0 8 8" width="${{size}}" height="${{size}}" shape-rendering="crispEdges" aria-hidden="true">${{r}}</svg>`;
+  }}
+
+  // Render interactive Roster Gallery (top 24 agents)
+  const rosterEl = document.getElementById('roster-grid');
+  if (rosterEl) {{
+    rosterEl.innerHTML = DATA.agents.slice(0, 24).map(a => `
+      <button class="bot-tile" type="button" data-pick="${{esc(a.name)}}" title="${{esc(a.repo)}} · ${{esc(a.role)}}">
+        <div>${{botSvg(a.name, a.kind, a.tier, a.status, 42)}}</div>
+        <div class="bot-tile-name">${{esc(a.name)}}</div>
+        <div class="bot-tile-sub">${{a.score}}점 · ${{esc(a.tier)}}</div>
+      </button>
+    `).join('');
+    rosterEl.querySelectorAll('.bot-tile').forEach(btn => {{
+      btn.addEventListener('click', () => {{
+        const input = document.getElementById('search-input');
+        input.value = btn.dataset.pick;
+        state.q = btn.dataset.pick.toLowerCase();
+        render();
+        input.scrollIntoView({{ behavior: 'smooth', block: 'center' }});
+      }});
+    }});
+  }}
 
   // Theme toggle
   const themeBtn = document.getElementById('theme-toggle');
@@ -553,6 +709,7 @@ def render_dashboard_html(audit: dict[str, Any], is_nda: bool = False) -> str:
         <summary>
           <div class="ag-top">
             <div class="ag-name-wrap">
+              <span class="bot-avatar-inline">${{botSvg(a.name, a.kind, a.tier, a.status, 28)}}</span>
               <span class="tier tier-${{esc(a.tier)}}">${{esc(a.tier)}}</span>
               <span class="ag-name">${{esc(a.name)}}</span>
               <span class="pill">${{esc(a.kind_label)}}</span>
@@ -613,7 +770,7 @@ def render_dashboard_html(audit: dict[str, Any], is_nda: bool = False) -> str:
       const rows = list.map(a => `
         <tr>
           <td><span class="tier tier-${{esc(a.tier)}}">${{esc(a.tier)}}</span></td>
-          <td><strong>${{esc(a.name)}}</strong>${{a.path ? `<div class="mono">${{esc(a.path)}}</div>` : ''}}</td>
+          <td><div style="display:flex;align-items:center;gap:8px;"><span class="bot-avatar-inline">${{botSvg(a.name, a.kind, a.tier, a.status, 26)}}</span><div><strong>${{esc(a.name)}}</strong>${{a.path ? `<div class="mono">${{esc(a.path)}}</div>` : ''}}</div></div></td>
           <td>${{esc(a.repo)}}</td>
           <td><span class="pill">${{esc(a.kind_label)}}</span></td>
           <td><span class="${{statusClass(a.status)}}">${{esc(a.status)}}</span></td>
@@ -710,6 +867,9 @@ def render_report_md(audit: dict[str, Any]) -> str:
 def render_share_card_svg(nda_audit: dict[str, Any]) -> str:
     s = nda_audit["summary"]
     rel = s["relative"]
+    mascot = _bot_avatar_svg(s["primary_archetype"], "code-agent", s["overall_tier"], "Active", size=88)
+    # Strip outer svg wrapper to embed cleanly as a nested <g>
+    mascot_inner = mascot.split(">", 1)[1].rsplit("</svg>", 1)[0]
     return f"""<svg xmlns="http://www.w3.org/2000/svg" width="640" height="220" viewBox="0 0 640 220" role="img" aria-label="agent-doctor score card">
   <rect width="640" height="220" rx="16" fill="#ffffff" stroke="#e2e8f0" stroke-width="2"/>
   <rect x="0" y="0" width="8" height="220" rx="4" fill="#1d4ed8"/>
@@ -718,6 +878,7 @@ def render_share_card_svg(nda_audit: dict[str, Any]) -> str:
   <text x="164" y="108" fill="#475569" font-family="-apple-system,Segoe UI,sans-serif" font-size="22" font-weight="600">/100 · Tier {html.escape(s['overall_tier'])}</text>
   <text x="34" y="148" fill="#0f172a" font-family="-apple-system,Segoe UI,sans-serif" font-size="16" font-weight="600">Primary: {html.escape(s['primary_archetype_label'])} ({s['total_agents_count']} agents / {s['repos_with_agents_count']} projects)</text>
   <text x="34" y="178" fill="#475569" font-family="-apple-system,Segoe UI,sans-serif" font-size="14">Overall Top {rel['overall_top_percent']}% · Archetype Top {rel['archetype_top_percent']}%</text>
+  <g transform="translate(508, 48) scale(11)" shape-rendering="crispEdges">{mascot_inner}</g>
   <text x="608" y="198" text-anchor="end" fill="#64748b" font-family="-apple-system,Segoe UI,sans-serif" font-size="12">100% Local Audit · Zero Code Uploaded</text>
 </svg>
 """
